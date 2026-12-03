@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e3d3ec">
+  <title>GENESIS</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/scene.css">
+  <script type="module" src="/static/js/main.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the page</a>
+  <header>
+    <div class="beam" aria-hidden="true"></div>
+    <a class="logo" href="#/" aria-label="GENESIS home">
+      <img src="/static/logo.svg" alt="" width="52" height="52">
+      <span><b>GENESIS</b><small>a home for your genome</small></span>
+    </a>
+    <p id="greeting"></p>
+  </header>
+  <div class="page">
+    <nav class="bar" id="bar" aria-label="Main"></nav>
+    <main id="main" aria-busy="true">
+      <noscript><section class="panel light"><h1>GENESIS needs JavaScript</h1><p>Your browser signs every request, and it can't do that without it.</p></section></noscript>
+    </main>
+  </div>
+  <footer>
+    <div><b>GENESIS</b><p>Researchers can ask. Your genome stays home.</p></div>
+    <div><b>The data</b><p>Real, openly shared genomes from the 1000 Genomes Project. Most permissions here are made up.</p></div>
+    <div><b>Please note</b><p>A student project. It gives no medical advice and isn't ready for real patients.</p></div>
+  </footer>
+  <div id="message" class="message" role="status" aria-live="polite"></div>
+</body>
+</html>

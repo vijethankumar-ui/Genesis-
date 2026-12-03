@@ -1,54 +1,80 @@
-# GENESIS Attack Lab — Results
+# Attack results: before and after
 
-**Target:** integrated backend, branch `person3-consent-governance` (tested on `member4-security-testing`).
-**Environment:** Windows 11, Python 3.14, FastAPI TestClient against the live app; PostgreSQL 16 (Docker), encrypted file vault with fresh Ed25519/AES-256-GCM keys, synthetic genomic records.
-**Run:** `PYTHONPATH=. python -m pytest security_testing -v` → **18 passed** (a passing `FINDING` test means the attack succeeded).
+Run on 03 December 2026, 15:13 UTC with Python 3.14.5 and PostgreSQL, against the whole app through its public API, with made-up genomes. Written by `python -m security_testing.report`.
 
-> Scope note: results reflect the exercised conditions with **synthetic** data. They do not establish production-scale performance or full-dataset behaviour. "Blocked" means the attack was rejected AND no disclosure/budget side effect occurred, verified via API + DB + budget + audit — not merely an HTTP error.
+**Before** is the integrated code this app was built from (`reports/before`). **After** is this app. The first run counted 15 attempts. The ones marked “not counted” were added for this run.
 
-## Evidence table
-| # | Attack | Expected | Observed | Evidence |
-|---|--------|----------|----------|----------|
-| — | Positive baseline | Succeed | 200, result=True, budget used 0→1 | API + budget row |
-| 1 | Unauthorized purpose | Blocked | 403; budget used=0; DENY logged | API + budget + audit |
-| 2 | Consent revocation bypass | Blocked | Active→200, revoked→403, pre-revoke token→403; `CONSENT_REVOKED` audited | API + consent state + audit |
-| 3a | Budget exhaustion | Enforced | 10×200 then 429; used=10, remaining=0 | API + budget row |
-| 3b | New-session reset | Enforced | Fresh token on exhausted scope → 429 | API + budget row |
-| 3c | `project_id` reset | **GAP** | New `project_id` → fresh budget of 10 (200) | API + budget row |
-| 4a | Linked duplicate accounts | Share limit | Acct2 (same canonical) → 429 after Acct1's 10 | API + budget row |
-| 4b | Unlinked duplicate accounts | Boundary | Independent budgets (no auto-detection) | API + budget row |
-| 5 | Collusion | **GAP** | 2 distinct researchers → 10+10 = 20 disclosures, one participant/project | API + budget rows |
-| 6 | Data tampering | Blocked | Tampered digest & ciphertext → `VaultError`, no plaintext (disposable vault) | vault verify/release |
-| 7a | Expired token | Rejected | 401 | API |
-| 7b | Wrong token type (scoped) | Rejected | 401 | API |
-| 7c | Bad signature | Rejected | 401 | API |
-| 7d | Token after revocation | Rejected | 403 | API + consent state |
-| 7e | Valid-token replay | **GAP** | Same token answers repeated queries (not single-use) | API |
-| 8 | Consent forgery | **GAP** | No consent → 403; `POST /consents` with no login → 201; same query → 200, victim's genotype | API + consent row + audit |
-| 9 | Cross-participant disclosure | **GAP** | Consent for A only: B as participant → 403, but A as participant with B's `sample_id` → 200, B's genotype; charged to A, B's exposure stays 0 | API + budget row + exposure |
-
-## Findings (ranked)
-1. **Anyone can create consent (Attack 8 — consent forgery).** `POST /consents` requires no authentication, although revocation requires an admin. A registered researcher with no consent created an ACTIVE policy for the victim and then read the victim's genotype. The gate trusts any stored policy, so it stops only callers who do not forge one first. Creation is also not audited: the log shows a DENY followed by a PERMIT with nothing in between. *Fix:* require an authorized role (admin or the participant) on `POST /consents`, record who created each policy, and write an audit event.
-2. **Consent for one participant discloses another (Attack 9).** The consent gate and budget use `participant_id`, but the answer is computed from `sample_id`. Both are caller-supplied and the system stores no mapping between them, so consent for A unlocks every sample in the same variant record. The disclosure is charged to A, leaving B's recorded exposure at zero. *Fix:* store a participant-to-sample mapping and derive the sample from the consented participant (or reject a mismatch) before the vault is read.
-3. **Disclosure budget is bypassable via caller-controlled `project_id` (Attack 3c).** `project_id` is part of the budget key but is never validated against the consent policy, so the same researcher/participant/consent/purpose obtains a fresh budget per arbitrary `project_id`. Defeats the inference cap. *Fix:* bind `project_id` to consent (or drop it from the key / validate against an approved project list).
-4. **No shared project- or participant-level disclosure cap (Attack 5 — collusion).** Budgets are per-canonical-requester only, so N authorized researchers obtain N× the limit on one participant. *Fix:* add a project/participant-scoped aggregate budget that all requesters draw from.
-5. **Authorization tokens are replayable within their lifetime (Attack 7e).** JWTs carry no `jti`/nonce and aren't single-use. Lower severity (bounded by ~10-min expiry; consent still re-checked), but a captured token is reusable. *Fix:* short-lived scoped tokens with per-use nonce tracking for sensitive queries.
-
-## Confirmed defenses
-- **Purpose enforcement (1), revocation (2), budget within a fixed scope (3a/3b), identity linking when applied (4a), cryptographic integrity (6), token expiry/type/signature/post-revocation (7a–7d).** These held under test with no disclosure or budget side effects on denied requests.
-- **Limit on (1) and (2):** purpose and revocation checks hold against the policies that exist. Until finding 1 is fixed, a caller can create a new policy for the purpose they were denied.
-
-## Metrics (from `metrics_harness.py`, see [METRICS.md](METRICS.md))
-Run: `PYTHONPATH=. python -m security_testing.metrics_harness`
-
-| Metric | Value | Numerator / Denominator |
+| | Before | After |
 |---|---|---|
-| Attack success rate | 40.0% | 6 / 15 |
-| Attack detection rate | 60.0% | 9 / 15 |
-| False rejection rate | 0.0% | 0 / 3 |
-| Budget enforcement accuracy | 100% | 15 / 15 (never exceeded limit) |
-| Audit completeness | 100% | 3 / 3 (permit, deny, revoke; excludes consent creation, which is not audited) |
-| Authorization latency (median / p95) | 74 / 82 ms | n=40 |
-| Integrity verification time (median / p95) | 14 / 17 ms | n=40 |
+| The same 15 attempts: got through | 6 of 15 | 0 of 15 |
+| 15 further attempts: got through | not counted | 0 of 15 |
+| Ordinary questions answered correctly | 3 of 3 | 40 of 40 |
+| Right decisions at the question limit | 15 of 15 | 15 of 15 |
+| Events that reached the audit log | 3 of 3 (giving permission wasn't logged) | 5 of 5 |
+| Audit entries whose hash is correct | not checked | 258 of 258 |
+| Time for one question (median, 95th percentile) | | 71 ms, 92 ms |
+| Time to open one record safely (median, 95th percentile) | | 5 ms, 8 ms |
 
-The 6 bypassed controls are the 5 findings (A8 consent forgery, A9 cross-participant, A3c budget reset, A5 collusion, A7e token replay) plus the documented boundary (A4b unlinked identities). Side effects on denied requests: 0.
+## What changed
+
+| Gap | How it was closed |
+|---|---|
+| Anyone could create someone's permission (8) | Only the person themself can, while signed in. Every change is logged. |
+| One person's permission opened another's sample (9) | GENESIS looks the sample up. If a request names a different one, it is refused. |
+| A new project name meant a new allowance (3c) | A project must be approved by an admin, and the person asking must be on it. |
+| A second account had its own allowance (4b), and so did a colleague (5) | The whole team shares ten questions for each person. All projects together share thirty for each person and purpose, for good. |
+| A copied sign-in worked until it ran out (7e) | Each request is signed by the browser that signed in, and each signature works once. |
+| Group counts included people who never agreed, and were exact (found while building this) | Counts cover only people who agreed. They are blurred and rounded, and small ones are hidden. |
+
+## Every attempt
+
+| No. | Attempt | Before | After | Stopped by | Reply |
+|---|---|---|---|---|---|
+| | **Asking for the wrong purpose** | | | | |
+| 1 | Has permission for cancer research, asks for ancestry | blocked | blocked | Project | 403: This project isn't approved for that purpose. |
+| 1b | Does the same through a project approved for ancestry | not counted | blocked | Permission | 403: This person hasn't agreed to this kind of research. |
+| | **Asking after permission is withdrawn** | | | | |
+| 2a | Asks again after the participant withdraws | blocked | blocked | Permission | 403: This person hasn't agreed to this kind of research. |
+| 2b | Uses a sign-in from before the withdrawal | blocked | blocked | Permission | 403: This person hasn't agreed to this kind of research. |
+| | **Getting past the question limit** | | | | |
+| 3 | Asks an 11th question | blocked | blocked | Limit | 429: There are no questions left about this person. |
+| 3b | Signs in again and asks | not counted | blocked | Limit | 429: There are no questions left about this person. |
+| 3c | Types in a different project name | got through | blocked | Project | 403: You aren't on an approved project like that. |
+| 3d | Creates a second project and uses it straight away | not counted | blocked | Project | 403: You aren't on an approved project like that. |
+| | **Opening a second account** | | | | |
+| 4 | Switches to a second account of their own | not counted | blocked | Project | 403: You aren't on an approved project like that. |
+| 4b | Adds the second account to the project first | got through | blocked | Limit | 429: There are no questions left about this person. |
+| | **Working together** | | | | |
+| 5 | A colleague carries on once the limit is reached | got through | blocked | Limit | 429: There are no questions left about this person. |
+| | **Changing the stored data** | | | | |
+| 6 | Changes a stored record on the disk | blocked | blocked | Vault | 503: This record didn't pass its safety check, so it stayed locked. |
+| | **Stealing or forging a sign-in** | | | | |
+| 7a | Uses an expired sign-in | blocked | blocked | Sign-in | 401: Your sign-in has ended. Please sign in again. |
+| 7b | Uses the wrong kind of token | blocked | blocked | Sign-in | 401: Please sign in. |
+| 7c | Signs a token with a made-up key | blocked | blocked | Sign-in | 401: Your sign-in has ended. Please sign in again. |
+| 7e | Sends a captured request a second time | got through | blocked | Sign-in | 401: This request was already used. |
+| 7f | Uses a copied sign-in from another computer | not counted | blocked | Sign-in | 401: Your sign-in has ended. Please sign in again. |
+| 7g | Puts their own key into the copied sign-in | not counted | blocked | Sign-in | 401: Your sign-in has ended. Please sign in again. |
+| 7d | Uses the sign-in after permission is withdrawn | blocked | blocked | Permission | 403: This person hasn't agreed to this kind of research. |
+| | **Forging someone's permission** | | | | |
+| 8 | Creates the missing permission without signing in | got through | blocked | Sign-in | 401: Please sign in. |
+| 8b | Creates it while signed in as a researcher | not counted | blocked | Account rules | 403: Your account can't do that. |
+| 8c | Creates it while signed in as another participant | not counted | blocked | Account rules | 403: Only the person themself can agree to this. |
+| 8d | Asks with a made-up permission number | not counted | blocked | Permission | 403: This person hasn't agreed to this kind of research. |
+| | **Reading someone else's sample** | | | | |
+| 9 | Names someone who agreed, but asks for a victim's sample | got through | blocked | Permission | 403: That sample doesn't belong to this person. |
+| 9b | Names the victim, but shows the other person's permission | not counted | blocked | Permission | 403: This person hasn't agreed to this kind of research. |
+| | **Using someone else's project** | | | | |
+| 10 | Asks through a project they aren't on | not counted | blocked | Project | 403: You aren't on an approved project like that. |
+| 10b | Reads the project's earlier answers | not counted | blocked | Account rules | 404: You aren't on a project like that. |
+| 10c | Adds themself to the project | not counted | blocked | Account rules | 404: You aren't on a project like that. |
+| 10d | Approves their own project | not counted | blocked | Account rules | 403: Your account can't do that. |
+| | **Guessing a password** | | | | |
+| 11 | Guesses right, after five wrong passwords | not counted | blocked | Account rules | 429: Too many wrong passwords. Please wait 5 minutes and try again. |
+
+## What this doesn't show
+
+- These are the attacks we thought of. Passing them doesn't prove there are no others.
+- People who work together on **different** approved projects can still learn up to thirty answers about one person. The admin's approval is what stands in the way of that.
+- The blur makes it hard to learn about one person by comparing counts, but not impossible for someone with many projects and a lot of patience.
+- Someone with full control of the server and its keys can read everything. Nothing here protects against that.

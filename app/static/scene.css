@@ -1,0 +1,32 @@
+/* The little house, at four times of day. Drawn in js/scene.js. */
+.scene {
+  display: block; width: 100%; height: 100%;
+  --sky-1: #9fa5dc; --sky-2: #d3d0f0; --sky-3: #fdf0f7; --disc: #fffdf2; --halo: #fff; --stars: 0; --clouds: .85;
+  --far: #b9b2e0; --mid: #a08fd0; --rows: #7f68bd; --near-1: #8d7cc6; --near-2: #6a59ae;
+  --wall: #fdf6fb; --roof: #a84d80; --glass: #cfd6f4; --glow: 0; --blossom: #f3b7d2; --orb-x: 236px; --orb-y: 46px;
+}
+.scene[data-time="morning"] { --sky-1: #a9a6df; --sky-2: #f0cfe6; --sky-3: #ffe9e6; --disc: #fff6df; --orb-x: 168px; --orb-y: 132px; --far: #c4b2e0; --mid: #ac93d2; }
+.scene[data-time="evening"] { --sky-1: #5c4ba3; --sky-2: #b579bd; --sky-3: #ffc4cf; --disc: #ffe7c9; --halo: #ffd9c4; --orb-x: 150px; --orb-y: 150px; --stars: .7; --clouds: .45;
+  --far: #8e73bf; --mid: #7259ad; --rows: #56429a; --near-1: #5b489b; --near-2: #40317c; --wall: #f1dcec; --roof: #8c3c74; --glass: #ffe3a3; --glow: 1; --blossom: #d98ebd; }
+.scene[data-time="night"] { --sky-1: #2c2363; --sky-2: #54479b; --sky-3: #9a83c6; --disc: #f4f0ff; --halo: #cfc6ff; --orb-x: 120px; --orb-y: 52px; --stars: 1; --clouds: .18;
+  --far: #5d4e9f; --mid: #4c3e8d; --rows: #392d74; --near-1: #3f327c; --near-2: #2b2160; --wall: #cfc1e2; --roof: #6d2f65; --glass: #ffe3a3; --glow: 1; --blossom: #a673ae; }
+
+.scene *, .scene stop { transition: fill 1.2s, stroke 1.2s, stop-color 1.2s, opacity 1.2s, transform 1.2s; }
+.sky-1 { stop-color: var(--sky-1); } .sky-2 { stop-color: var(--sky-2); } .sky-3 { stop-color: var(--sky-3); }
+.near-1 { stop-color: var(--near-1); } .near-2 { stop-color: var(--near-2); }
+.halo-1 { stop-color: var(--halo); stop-opacity: .8; } .halo-2 { stop-color: var(--halo); stop-opacity: 0; }
+.stars { fill: #fff; opacity: var(--stars); }
+.orb { transform: translate(var(--orb-x), var(--orb-y)); } .disc { fill: var(--disc); }
+.clouds { fill: #fff; opacity: var(--clouds); animation: drift 60s ease-in-out infinite alternate; }
+.far { fill: var(--far); } .mid { fill: var(--mid); }
+.lavender path { fill: none; stroke: var(--rows); stroke-width: 9; stroke-linecap: round; stroke-dasharray: .1 11; }
+.smoke path { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; opacity: .9; }
+.smoke .rungs path { stroke-width: 1.4; opacity: .6; }
+.tree circle { fill: var(--blossom); } .trunk { fill: none; stroke: #6a4d86; stroke-width: 4; stroke-linecap: round; }
+.wall { fill: var(--wall); } .roof, .chimney, .gable { fill: var(--roof); }
+.glass { fill: var(--glass); filter: drop-shadow(0 0 calc(var(--glow) * 7px) rgb(255 214 130 / var(--glow))); }
+.frames { fill: none; stroke: var(--wall); stroke-width: 1.8; } .door { fill: #6f61b6; }
+.walk { fill: #f4e4f1; opacity: .5; } .fence { fill: none; stroke: var(--wall); stroke-width: 2.6; stroke-linecap: round; opacity: .9; }
+.stem { fill: none; stroke: #54459a; stroke-width: 2.6; stroke-linecap: round; }
+.petals { fill: #fff; stroke: #e9dcf3; stroke-width: .4; } .middle { fill: #ffc861; }
+@keyframes drift { from { transform: translateX(-12px); } to { transform: translateX(46px); } }

@@ -1,20 +1,15 @@
-
-.venv/
+# Secrets and genome data must never be committed.
 .env
-__pycache__/
-.pytest_cache/
-*.py[cod]
-
-genesis_consent_backup.dump
-
-# Member 4 security lab: never commit secrets, vaults, local DBs or datasets
-data/processed/dev_keys/
-data/processed/vault/
-data/processed/demo/
-data/processed/researcher_identities.db
+data/
 *.key
 *.pem
 *.vcf
 *.vcf.gz
-security_testing/reports/*.json
-security_testing/reports/*.csv
+*.db
+*.dump
+sign-in.txt
+
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]

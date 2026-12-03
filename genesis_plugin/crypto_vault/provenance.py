@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -65,6 +66,10 @@ def build_entry(
 class ProvenanceLog:
     def __init__(self, vault_dir: Path) -> None:
         self.path = vault_dir / LOG_NAME
+        self._lock = threading.Lock()
+        # The file as this process last left it, and the hash at its end. While the
+        # file is unchanged, the chain doesn't need checking again from the start.
+        self._known: tuple[tuple[int, int], str] | None = None
 
     def _read_entries(self) -> list[dict[str, Any]]:
         if not self.path.exists():
@@ -112,15 +117,27 @@ class ProvenanceLog:
             prev = obj["entry_hash"]
         return entries
 
+    def _stamp(self) -> tuple[int, int]:
+        try:
+            info = self.path.stat()
+        except FileNotFoundError:
+            return (0, 0)
+        return (info.st_size, info.st_mtime_ns)
+
     def last_hash(self) -> str:
+        if self._known and self._known[0] == self._stamp():
+            return self._known[1]
         entries = self.verify_chain()
         if not entries:
             return GENESIS_PREV_HASH
         return str(entries[-1]["entry_hash"])
 
     def append(self, record_id: str, event_type: str, extra: dict[str, Any] | None = None) -> dict[str, Any]:
-        entries = self.verify_chain()
-        prev = GENESIS_PREV_HASH if not entries else str(entries[-1]["entry_hash"])
+        with self._lock:
+            return self._append(record_id, event_type, extra)
+
+    def _append(self, record_id: str, event_type: str, extra: dict[str, Any] | None) -> dict[str, Any]:
+        prev = self.last_hash()
         entry = build_entry(
             record_id=record_id,
             event_type=event_type,
@@ -135,6 +152,7 @@ class ProvenanceLog:
                 os.fsync(handle.fileno())
         except OSError as exc:
             raise ProvenanceError("Provenance log could not be written.") from exc
+        self._known = (self._stamp(), str(entry["entry_hash"]))
         return entry
 
     def for_record(self, record_id: str) -> list[ProvenanceEntry]:

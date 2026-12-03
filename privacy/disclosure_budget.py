@@ -16,7 +16,13 @@ class DisclosureBudget:
         db_path: Path = DEFAULT_DB_PATH,
         default_limit: int = 10,
         identity_registry: IdentityRegistry | None = None,
+        overall_limit: int | None = None,
     ):
+        """
+        default_limit applies to each scope separately. overall_limit, if set,
+        also caps every scope that uses the same consent_id put together, so
+        several projects can't pool what they learn about one person.
+        """
         if (
             not isinstance(default_limit, int)
             or isinstance(default_limit, bool)
@@ -27,6 +33,7 @@ class DisclosureBudget:
         self.db_path = Path(db_path)
         self.default_limit = default_limit
         self.identity_registry = identity_registry
+        self.overall_limit = overall_limit
 
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_database()
@@ -90,13 +97,59 @@ class DisclosureBudget:
             raise ValueError("cost must be at least 1")
 
     @staticmethod
-    def _format_status(row: tuple[int, int]) -> dict:
-        limit, used = row
+    def _format_status(row: tuple[int, int, int]) -> dict:
+        limit, used, remaining = row
+
         return {
             "limit": limit,
             "used": used,
-            "remaining": limit - used,
+            "remaining": max(0, remaining),
         }
+
+    def _overall_left(self) -> str:
+        """SQL for what is left of the overall limit, or a number too big to matter."""
+        if self.overall_limit is None:
+            return "9999999"
+
+        return (
+            f"{int(self.overall_limit)} - (SELECT SUM(used) FROM disclosure_budgets "
+            "WHERE consent_id = ?5 AND participant_id = ?1)"
+        )
+
+    def _read(self, connection, scope: tuple[str, ...]):
+        return connection.execute(
+            f"""
+            SELECT budget_limit, used,
+                   MIN(budget_limit - used, {self._overall_left()})
+            FROM disclosure_budgets
+            WHERE participant_id = ?1
+              AND requester_id = ?2
+              AND project_id = ?3
+              AND purpose = ?4
+              AND consent_id = ?5
+            """,
+            scope,
+        ).fetchone()
+
+    def _charge(self, connection, scope: tuple[str, ...], cost: int) -> None:
+        """Add to the count, unless that would pass either limit."""
+        cursor = connection.execute(
+            f"""
+            UPDATE disclosure_budgets
+            SET used = used + ?6
+            WHERE participant_id = ?1
+              AND requester_id = ?2
+              AND project_id = ?3
+              AND purpose = ?4
+              AND consent_id = ?5
+              AND ?6 <= budget_limit - used
+              AND ?6 <= {self._overall_left()}
+            """,
+            (*scope, cost),
+        )
+
+        if cursor.rowcount != 1:
+            raise PermissionError("Disclosure budget exhausted")
 
     def _get_status_for_scope(
         self,
@@ -132,18 +185,7 @@ class DisclosureBudget:
                 (*scope, self.default_limit),
             )
 
-            row = connection.execute(
-                """
-                SELECT budget_limit, used
-                FROM disclosure_budgets
-                WHERE participant_id = ?
-                  AND requester_id = ?
-                  AND project_id = ?
-                  AND purpose = ?
-                  AND consent_id = ?
-                """,
-                scope,
-            ).fetchone()
+            row = self._read(connection, scope)
 
         if row is None:
             raise RuntimeError("Could not initialize disclosure budget")
@@ -198,35 +240,9 @@ class DisclosureBudget:
             connection.execute("BEGIN IMMEDIATE")
 
             try:
-                cursor = connection.execute(
-                    """
-                    UPDATE disclosure_budgets
-                    SET used = used + ?
-                    WHERE participant_id = ?
-                      AND requester_id = ?
-                      AND project_id = ?
-                      AND purpose = ?
-                      AND consent_id = ?
-                      AND used + ? <= budget_limit
-                    """,
-                    (cost, *scope, cost),
-                )
+                self._charge(connection, scope, cost)
 
-                if cursor.rowcount != 1:
-                    raise PermissionError("Disclosure budget exhausted")
-
-                row = connection.execute(
-                    """
-                    SELECT budget_limit, used
-                    FROM disclosure_budgets
-                    WHERE participant_id = ?
-                      AND requester_id = ?
-                      AND project_id = ?
-                      AND purpose = ?
-                      AND consent_id = ?
-                    """,
-                    scope,
-                ).fetchone()
+                row = self._read(connection, scope)
 
                 connection.commit()
 
@@ -297,22 +313,7 @@ class DisclosureBudget:
 
                 connection.execute("BEGIN IMMEDIATE")
 
-                cursor = connection.execute(
-                    """
-                    UPDATE disclosure_budgets
-                    SET used = used + ?
-                    WHERE participant_id = ?
-                      AND requester_id = ?
-                      AND project_id = ?
-                      AND purpose = ?
-                      AND consent_id = ?
-                      AND used + ? <= budget_limit
-                    """,
-                    (cost, *scope, cost),
-                )
-
-                if cursor.rowcount != 1:
-                    raise PermissionError("Disclosure budget exhausted")
+                self._charge(connection, scope, cost)
 
                 # This method must use the supplied connection and must
                 # not commit independently.
@@ -322,18 +323,7 @@ class DisclosureBudget:
                     cost=cost,
                 )
 
-                row = connection.execute(
-                    """
-                    SELECT budget_limit, used
-                    FROM disclosure_budgets
-                    WHERE participant_id = ?
-                      AND requester_id = ?
-                      AND project_id = ?
-                      AND purpose = ?
-                      AND consent_id = ?
-                    """,
-                    scope,
-                ).fetchone()
+                row = self._read(connection, scope)
 
                 connection.commit()
 

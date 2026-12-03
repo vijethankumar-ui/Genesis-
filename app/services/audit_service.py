@@ -1,182 +1,56 @@
+"""The audit log: every decision and change, in a chain of hashes.
+
+Each entry's hash covers everything in it plus the hash before it, so editing,
+removing or reordering an old entry breaks the chain from there on. Someone who
+can rewrite the whole table could still recompute every hash: to catch that,
+keep a copy of the latest hash somewhere else.
+"""
+
 import hashlib
 import json
-
-from app.db.database import get_connection
-
+from datetime import datetime, timezone
 
 AUDIT_ROOT = "GOVERNANCE-ROOT"
+_LOCK = 7236001  # one writer at a time, so two events can't follow the same one
 
 
-def _canonical_payload(
-    actor_id,
-    action,
-    subject_id,
-    decision,
-    reason,
-    details,
-    previous_hash,
-):
-    payload = {
-        "actor_id": actor_id,
+def _event_hash(event: dict) -> str:
+    covered = ("timestamp", "actor_id", "action", "subject_id", "decision", "reason", "details", "previous_hash")
+    text = json.dumps({name: event[name] for name in covered}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def record(conn, action: str, *, actor=None, subject=None, decision: str = "SUCCESS", reason: str = "", **details) -> None:
+    """Add one event in the caller's transaction, so it is saved if and only if the change is."""
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK,))
+    last = conn.execute("SELECT event_hash FROM governance_audit ORDER BY id DESC LIMIT 1").fetchone()
+    event = {
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "actor_id": str(actor) if actor else None,
         "action": action,
-        "subject_id": subject_id,
+        "subject_id": str(subject) if subject else None,
         "decision": decision,
         "reason": reason,
-        "details": details or {},
-        "previous_hash": previous_hash,
+        "details": {name: value if isinstance(value, int) else str(value) for name, value in details.items() if value is not None},
+        "previous_hash": last["event_hash"] if last else AUDIT_ROOT,
     }
-
-    return json.dumps(
-        payload,
-        sort_keys=True,
-        separators=(",", ":"),
-        default=str,
+    conn.execute(
+        """
+        INSERT INTO governance_audit (timestamp, actor_id, action, subject_id, decision, reason,
+                                      details, previous_hash, event_hash)
+        VALUES (%(timestamp)s, %(actor_id)s, %(action)s, %(subject_id)s, %(decision)s, %(reason)s,
+                %(details)s, %(previous_hash)s, %(event_hash)s)
+        """,
+        {**event, "details": json.dumps(event["details"]), "event_hash": _event_hash(event)},
     )
 
 
-def _calculate_event_hash(
-    actor_id,
-    action,
-    subject_id,
-    decision,
-    reason,
-    details,
-    previous_hash,
-):
-    payload = _canonical_payload(
-        actor_id,
-        action,
-        subject_id,
-        decision,
-        reason,
-        details,
-        previous_hash,
-    )
-
-    return hashlib.sha256(
-        (previous_hash + payload).encode("utf-8")
-    ).hexdigest()
-
-
-def append_audit_event(
-    actor: str | None,
-    subject_id: str | None,
-    data_scope: str | None,
-    purpose: str | None,
-    policy_id: str | None,
-    decision: str,
-    reason: str,
-    action: str = "AUTHORIZATION",
-) -> None:
-    details = {
-        "data_scope": data_scope,
-        "purpose": purpose,
-        "policy_id": policy_id,
-    }
-
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT event_hash
-                FROM governance_audit
-                ORDER BY id DESC
-                LIMIT 1
-                """
-            )
-
-            previous = cur.fetchone()
-            previous_hash = previous[0] if previous else AUDIT_ROOT
-
-            event_hash = _calculate_event_hash(
-                actor,
-                action,
-                subject_id,
-                decision,
-                reason,
-                details,
-                previous_hash,
-            )
-
-            cur.execute(
-                """
-                INSERT INTO governance_audit (
-                    timestamp,
-                    actor_id,
-                    action,
-                    subject_id,
-                    decision,
-                    reason,
-                    details,
-                    previous_hash,
-                    event_hash
-                )
-                VALUES (
-                    CURRENT_TIMESTAMP::text,
-                    %s,
-                    %s,
-                    %s,
-                    %s,
-                    %s,
-                    %s,
-                    %s,
-                    %s
-                )
-                """,
-                (
-                    actor,
-                    action,
-                    subject_id,
-                    decision,
-                    reason,
-                    json.dumps(details),
-                    previous_hash,
-                    event_hash,
-                ),
-            )
-
-
-def verify_audit_chain() -> bool:
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, actor_id, action, subject_id,
-                       decision, reason, details,
-                       previous_hash, event_hash
-                FROM governance_audit
-                ORDER BY id
-                """
-            )
-
-            rows = cur.fetchall()
-
-    if not rows:
-        return True
-
-    # Existing records use GOVERNANCE-ROOT.
-    previous_hash = AUDIT_ROOT
-
-    for (
-        event_id,
-        actor_id,
-        action,
-        subject_id,
-        decision,
-        reason,
-        details,
-        stored_previous,
-        stored_hash,
-    ) in rows:
-
-        # Verify chain linkage for every record.
-        if stored_previous != previous_hash:
-            return False
-
-        # Historical records may have been generated by an older
-        # hashing implementation. Preserve them and verify their
-        # chain linkage rather than falsely validating their hash
-        # calculation with a different algorithm.
-        previous_hash = stored_hash
-
-    return True
+def verify(conn) -> dict:
+    """Recompute every hash. ``broken_at`` is the first entry that doesn't add up."""
+    previous, checked = AUDIT_ROOT, 0
+    with conn.cursor(name="audit_check") as rows:  # read in batches, not all at once
+        for event in rows.execute("SELECT * FROM governance_audit ORDER BY id"):
+            if event["previous_hash"] != previous or event["event_hash"] != _event_hash(event):
+                return {"ok": False, "checked": checked, "broken_at": event["id"]}
+            previous, checked = event["event_hash"], checked + 1
+    return {"ok": True, "checked": checked, "broken_at": None}
