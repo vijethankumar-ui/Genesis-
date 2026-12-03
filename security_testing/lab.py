@@ -109,6 +109,29 @@ def create_consent(
     return create_consent_policy(data)
 
 
+def post_consent_unauthenticated(
+    client,
+    subject_id: str,
+    approved_purpose: str,
+    recipient_role: str,
+    data_scope: str = GENOMIC_SCOPE,
+    valid_days: int = 30,
+):
+    """POST /consents with NO Authorization header and return the raw response.
+
+    Unlike ``create_consent`` (trusted setup through the service layer), this goes
+    through the public HTTP endpoint exactly as an outside caller would.
+    """
+    expiry = datetime.now(timezone.utc) + timedelta(days=valid_days)
+    return client.post("/consents", json={
+        "subject_id": subject_id,
+        "data_scope": data_scope,
+        "approved_purpose": approved_purpose,
+        "recipient_role": recipient_role,
+        "expiry_date": expiry.isoformat(),
+    })
+
+
 def revoke_consent(policy_id: UUID | str, actor_id: str = "admin"):
     """Revoke a consent policy directly through the service layer."""
     from app.services.consent_service import revoke_consent_policy
@@ -132,6 +155,13 @@ def budget_status(
     return get_budget().get_status(
         participant_id, requester_id, project_id, purpose, consent_id
     )
+
+
+def direct_exposure(participant_id: str) -> int:
+    """Return the disclosure units recorded directly against one participant."""
+    from app.main import get_familial_exposure
+
+    return get_familial_exposure().get_exposure(participant_id)
 
 
 # --------------------------------------------------------------------------- #

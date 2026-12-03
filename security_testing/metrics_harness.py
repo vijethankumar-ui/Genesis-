@@ -228,6 +228,36 @@ def run_attack_matrix(client) -> list[dict]:
     record("A7e", "token-replay", "valid token replayed within lifetime", "block",
            api_blocked(resp), resp.status_code, ms, note="FINDING")
 
+    # ---- Attack 8 (FINDING): forge the missing consent, then query with it ----
+    victim, requester = _uid("a8-p"), _uid("a8-r")
+    lab.register_identity(requester, _uid("a8-canon"))
+    variant = _uid("rsA8")
+    lab.seed_variant_record(variant, {victim: "1|0"})
+    t = time.perf_counter()
+    resp = lab.post_consent_unauthenticated(
+        client, victim, "ancestry_research", "researcher")
+    if resp.status_code == 201:
+        resp = lab.query(client, participant_id=victim, requester_id=requester,
+                         project_id="p-a8", purpose="ancestry_research",
+                         consent_id=resp.json()["policy_id"], variant_id=variant,
+                         sample_id=victim, role="researcher")
+    ms = (time.perf_counter() - t) * 1000
+    record("A8", "consent-forgery", "self-granted consent via open POST /consents",
+           "block", api_blocked(resp), resp.status_code, ms, note="FINDING")
+
+    # ---- Attack 9 (FINDING): consent for A, sample of B ----
+    consented, victim, requester = _uid("a9-A"), _uid("a9-B"), _uid("a9-r")
+    lab.register_identity(requester, _uid("a9-canon"))
+    variant = _uid("rsA9")
+    lab.seed_variant_record(variant, {consented: "0|0", victim: "1|1"})
+    policy = lab.create_consent(consented, "cancer_research", "researcher")
+    resp, ms = timed_query(participant_id=consented, requester_id=requester,
+                           project_id="p-a9", purpose="cancer_research",
+                           consent_id=policy.policy_id, variant_id=variant,
+                           sample_id=victim, role="researcher")
+    record("A9", "cross-participant", "consent for A, sample of B", "block",
+           api_blocked(resp), resp.status_code, ms, note="FINDING")
+
     return attempts
 
 

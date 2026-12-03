@@ -62,7 +62,10 @@ security_testing/
 ├── conftest.py      # loads .env, sets CWD, provides the TestClient `client` fixture
 ├── attacks/         # one file per attack scenario
 │   ├── test_positive_baseline.py      # legit query succeeds (functional control)
-│   └── test_unauthorized_purpose.py   # Attack 1
+│   ├── test_unauthorized_purpose.py   # Attack 1
+│   ├── test_consent_forgery.py        # Attack 8
+│   ├── test_cross_participant.py      # Attack 9
+│   └── ...                            # Attacks 2-7
 ├── fixtures/        # shared seed data (as needed)
 └── reports/         # generated metrics tables / evidence (gitignored)
 ```
@@ -78,6 +81,8 @@ security_testing/
 | 5 | Collusion (shared project limit) | ✅ | **FINDING: no shared project cap — 2 researchers → 2× disclosures** |
 | 6 | Genomic data tampering | ✅ | **Blocked** (verify-before-release fails closed on tamper) |
 | 7 | Token replay & expiration | ✅ | Expired/wrong-type/bad-sig/post-revoke rejected — **but valid token is replayable (FINDING)** |
+| 8 | Consent forgery | ✅ | **FINDING: `POST /consents` needs no login — self-granted consent discloses the victim's genotype** |
+| 9 | Cross-participant disclosure | ✅ | **FINDING: `sample_id` is not tied to `participant_id` — consent for A returns B's genotype** |
 
 See [reports/RESULTS.md](reports/RESULTS.md) for the evidence table and findings.
 
