@@ -55,6 +55,31 @@ protected query + disclosure-budget accounting → governance audit
 > The real 1000 Genomes chr22 VCF is only needed for the data-correctness metric
 > and is added later; never commit it or any key material.
 
+## Live demo page
+With PostgreSQL, the vault keys and `.env` set up as above, run from the repository root:
+
+```bash
+python -m security_testing.demo
+```
+
+Then open http://localhost:8100. The menu on the left has four pages:
+- **Dashboard**: how far each reported attempt got, and what to fix first.
+- **Ask a question**: ask about a variant and see which check allowed or refused it.
+- **Attack lab**: run any of the nine attacks live, one real request at a time.
+- **Results**: the metrics and findings.
+
+The panel on the right runs attacks from any page and shows where the latest real
+request stopped. The Dashboard and Results pages read `reports/METRICS.md` and
+`reports/RESULTS.md`, so regenerate those to update them.
+
+Each attack starts from a normal request that must behave as expected. If it
+doesn't, the run is reported as inconclusive rather than blocked.
+
+**Local only.** Like the test suite, the demo mints login tokens for made-up
+researchers, so it listens on `127.0.0.1` and must never be deployed. Its budget,
+identity and vault files live in `data/processed/demo/` (gitignored). Consent
+policies and audit rows go to the lab's PostgreSQL database, as they do in the tests.
+
 ## Layout
 ```
 security_testing/
@@ -66,6 +91,7 @@ security_testing/
 │   ├── test_consent_forgery.py        # Attack 8
 │   ├── test_cross_participant.py      # Attack 9
 │   └── ...                            # Attacks 2-7
+├── demo/            # live demo page (python -m security_testing.demo)
 ├── fixtures/        # shared seed data (as needed)
 └── reports/         # generated metrics tables / evidence (gitignored)
 ```

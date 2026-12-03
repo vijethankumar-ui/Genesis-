@@ -10,6 +10,7 @@ genesis_consent_backup.dump
 # Member 4 security lab: never commit secrets, vaults, local DBs or datasets
 data/processed/dev_keys/
 data/processed/vault/
+data/processed/demo/
 data/processed/researcher_identities.db
 *.key
 *.pem
